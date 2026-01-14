@@ -208,7 +208,7 @@ if __name__ == "__main__":
     logger.info(f"启动Voice Engine服务器 - 主机: {settings.host}, 端口: {settings.port}")
 
     uvicorn.run(
-        "app.main:app",
+        "server.main:app",
         host=settings.host,
         port=settings.port,
         reload=settings.debug,

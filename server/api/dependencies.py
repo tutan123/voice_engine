@@ -124,7 +124,20 @@ async def get_services(
     file_processor: FileProcessor = Depends(get_file_processor),
     authenticated: bool = Depends(verify_token)
 ):
-    """获取所有服务实例的组合依赖"""
+    """获取所有服务实例的组合依赖（带身份验证）"""
+    return {
+        "asr_engine": asr_engine,
+        "stream_processor": stream_processor,
+        "file_processor": file_processor
+    }
+
+
+async def get_services_no_auth(
+    asr_engine: ASREngine = Depends(get_asr_engine),
+    stream_processor: StreamProcessor = Depends(get_stream_processor),
+    file_processor: FileProcessor = Depends(get_file_processor)
+):
+    """获取所有服务实例的组合依赖（无身份验证，适用于WebSocket）"""
     return {
         "asr_engine": asr_engine,
         "stream_processor": stream_processor,

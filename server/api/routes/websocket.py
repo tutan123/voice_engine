@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from ...models.request_models import RealtimeConfig
 from ...models.response_models import StreamResponse, ErrorResponse
-from ...api.dependencies import get_services
+from ...api.dependencies import get_services_no_auth
 from ...utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -17,20 +17,21 @@ router = APIRouter(tags=["WebSocket"])
 @router.websocket("/realtime")
 async def realtime_asr_websocket(
     websocket: WebSocket,
-    services: dict = Depends(get_services)
+    services: dict = Depends(get_services_no_auth)
 ):
     """
     实时语音识别WebSocket端点
 
     消息格式:
-    客户端发送:
-    - {"type": "start", "config": {...}} - 开始会话
-    - {"type": "audio", "data": "base64音频数据"} - 发送音频
-    - {"type": "end"} - 结束会话
+    1. JSON 文本消息 (控制消息):
+       - {"type": "start", "config": {"sample_rate": 48000, ...}} - 开始会话
+       - {"type": "end"} - 结束会话
+    2. Binary 二进制消息 (PCM音频数据):
+       - 直接发送 int16 PCM 原始数据，将自动使用 start 中指定的采样率
 
     服务端发送:
     - {"status": "started", "session_id": "..."} - 会话开始确认
-    - {"status": "result", "data": {...}} - 识别结果
+    - {"status": "result", "text": "...", "is_final": false, ...} - 识别结果
     - {"status": "ended", "final_result": {...}} - 会话结束
     - {"status": "error", "message": "..."} - 错误信息
     """
@@ -40,141 +41,94 @@ async def realtime_asr_websocket(
     stream_processor = services["stream_processor"]
     session_id: Optional[str] = None
     config: Optional[RealtimeConfig] = None
+    sample_rate: int = 16000  # 默认采样率
 
     try:
         while True:
-            # 接收消息
-            try:
-                message = await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
-                data = json.loads(message)
-                message_type = data.get("type")
-
-            except asyncio.TimeoutError:
-                # 超时检查会话状态
-                if session_id:
-                    session_info = await stream_processor.get_session_info(session_id)
-                    if session_info and not session_info["is_active"]:
-                        await websocket.send_json({
-                            "status": "ended",
-                            "message": "会话已过期"
-                        })
-                        break
-                continue
-
-            except json.JSONDecodeError:
-                await websocket.send_json({
-                    "status": "error",
-                    "message": "无效的JSON格式"
-                })
-                continue
-
-            # 处理不同类型的消息
-            if message_type == "start":
-                # 开始会话
+            # 等待接收消息 (文本或二进制)
+            message = await websocket.receive()
+            
+            if "text" in message:
+                # 处理文本 JSON 消息
                 try:
-                    config_data = data.get("config", {})
-                    config = RealtimeConfig(**config_data)
+                    data = json.loads(message["text"])
+                    message_type = data.get("type")
 
-                    session_id = await stream_processor.create_session(config)
+                    if message_type == "start":
+                        config_data = data.get("config", {})
+                        sample_rate = config_data.get("sample_rate", 16000)
+                        config = RealtimeConfig(**config_data)
+                        
+                        session_id = await stream_processor.create_session(config)
+                        await websocket.send_json({
+                            "status": "started",
+                            "session_id": session_id,
+                            "sample_rate": sample_rate,
+                            "message": f"实时会话已开始，采样率: {sample_rate}Hz"
+                        })
+                        logger.info(f"WebSocket会话开始: {session_id}, 采样率: {sample_rate}")
 
-                    await websocket.send_json({
-                        "status": "started",
-                        "session_id": session_id,
-                        "message": "实时识别会话已开始"
-                    })
+                    elif message_type == "end":
+                        if session_id:
+                            final_result = await stream_processor.end_session(session_id)
+                            await websocket.send_json({
+                                "status": "ended",
+                                "final_result": final_result.model_dump(mode='json') if final_result else None
+                            })
+                        session_id = None
+                        break
 
-                    logger.info(f"WebSocket会话开始: {session_id}")
+                    elif message_type == "audio":
+                        # 处理封装在 JSON 里的 base64 音频 (兼容模式)
+                        if not session_id:
+                            await websocket.send_json({"status": "error", "message": "请先发送 start 消息"})
+                            continue
+                        
+                        import base64
+                        audio_data = base64.b64decode(data.get("data", ""))
+                        result = await stream_processor.process_audio_chunk(session_id, audio_data, sample_rate=sample_rate)
+                        if result:
+                            await websocket.send_json({"status": "result", "data": result.model_dump(mode='json')})
 
                 except Exception as e:
-                    logger.error(f"开始WebSocket会话失败: {str(e)}")
-                    await websocket.send_json({
-                        "status": "error",
-                        "message": f"开始会话失败: {str(e)}"
-                    })
+                    logger.error(f"处理文本消息失败: {str(e)}")
+                    await websocket.send_json({"status": "error", "message": str(e)})
 
-            elif message_type == "audio":
-                # 处理音频数据
+            elif "bytes" in message:
+                # 处理二进制 PCM 消息 (推荐方式，性能最高)
                 if not session_id:
-                    await websocket.send_json({
-                        "status": "error",
-                        "message": "请先开始会话"
-                    })
-                    continue
-
-                try:
-                    # 获取音频数据 (假设是base64编码)
-                    audio_b64 = data.get("data", "")
-                    if not audio_b64:
+                    # 如果没收到 start 就发了数据，自动创建一个默认会话
+                    try:
+                        # 尝试从 URL 参数或默认配置获取配置
+                        config = RealtimeConfig()
+                        session_id = await stream_processor.create_session(config)
+                        logger.info(f"二进制数据触发自动创建会话: {session_id}, 默认采样率: {sample_rate}")
+                    except Exception as e:
+                        logger.error(f"自动创建会话失败: {str(e)}")
                         continue
 
-                    # 解码base64音频数据
-                    import base64
-                    audio_data = base64.b64decode(audio_b64)
-
-                    # 处理音频块
-                    result = await stream_processor.process_audio_chunk(session_id, audio_data)
-
-                    if result:
+                try:
+                    audio_data = message["bytes"]
+                    # 直接使用当前设置的 sample_rate (默认16000，除非之前被 start 消息修改过)
+                    result = await stream_processor.process_audio_chunk(session_id, audio_data, sample_rate=sample_rate)
+                    
+                    if result and result.text:
                         await websocket.send_json({
                             "status": "result",
+                            "text": result.text,
                             "data": result.model_dump(mode='json')
                         })
-
                 except Exception as e:
-                    logger.error(f"处理WebSocket音频数据失败: {str(e)}")
-                    await websocket.send_json({
-                        "status": "error",
-                        "message": f"音频处理失败: {str(e)}"
-                    })
-
-            elif message_type == "end":
-                # 结束会话
-                if session_id:
-                    try:
-                        final_result = await stream_processor.end_session(session_id)
-
-                        response_data = {
-                            "status": "ended",
-                            "message": "会话已结束"
-                        }
-
-                        if final_result:
-                            response_data["final_result"] = final_result.model_dump(mode='json')
-
-                        await websocket.send_json(response_data)
-                        logger.info(f"WebSocket会话结束: {session_id}")
-
-                    except Exception as e:
-                        logger.error(f"结束WebSocket会话失败: {str(e)}")
-                        await websocket.send_json({
-                            "status": "error",
-                            "message": f"结束会话失败: {str(e)}"
-                        })
-
-                session_id = None
-                break
-
-            else:
-                await websocket.send_json({
-                    "status": "error",
-                    "message": f"未知消息类型: {message_type}"
-                })
+                    logger.error(f"处理二进制音频失败: {str(e)}")
+                    await websocket.send_json({"status": "error", "message": str(e)})
 
     except WebSocketDisconnect:
-        logger.info("WebSocket连接已断开")
+        logger.info(f"WebSocket断开连接: {session_id if session_id else '未建立会话'}")
+    except Exception as e:
+        logger.error(f"WebSocket发生错误: {str(e)}")
+    finally:
         if session_id:
             try:
                 await stream_processor.end_session(session_id)
-                logger.info(f"清理断开连接的会话: {session_id}")
-            except Exception as e:
-                logger.error(f"清理WebSocket会话失败: {str(e)}")
-
-    except Exception as e:
-        logger.error(f"WebSocket处理错误: {str(e)}")
-        try:
-            await websocket.send_json({
-                "status": "error",
-                "message": f"服务器错误: {str(e)}"
-            })
-        except:
-            pass  # 连接可能已断开
+            except:
+                pass

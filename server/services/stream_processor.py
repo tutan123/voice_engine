@@ -104,14 +104,14 @@ class StreamProcessor:
             logger.info(f"创建流式会话: {session_id}")
             return session_id
 
-    async def process_audio_chunk(self, session_id: str, audio_data: bytes) -> Optional[ASRResult]:
+    async def process_audio_chunk(self, session_id: str, audio_data: bytes, sample_rate: int = 16000) -> Optional[ASRResult]:
         """处理音频块"""
-        logger.info(f"[流式处理器] process_audio_chunk - session_id: {session_id}, 音频大小: {len(audio_data)} bytes")
+        logger.info(f"[流式处理器] process_audio_chunk - session_id: {session_id}, 音频大小: {len(audio_data)} bytes, 采样率: {sample_rate}")
         
         async with self.lock:
             session = self.sessions.get(session_id)
             if not session:
-                logger.error(f"[流式处理器] 会话不存在: {session_id}, 当前会话列表: {list(self.sessions.keys())}")
+                logger.error(f"[流式处理器] 会话不存在: {session_id}")
                 raise ValueError(f"会话不存在: {session_id}")
 
             if not session.is_active:
@@ -123,12 +123,10 @@ class StreamProcessor:
 
         try:
             # 识别音频块
-            logger.info(f"[流式处理器] 调用ASR引擎识别 - session_id: {session_id}")
             result, is_final = await self.asr_engine.recognize_stream_chunk(
-                audio_data, session.cache, session.config
+                audio_data, session.cache, session.config, sample_rate=sample_rate
             )
-            logger.info(f"[流式处理器] 识别完成 - text: '{result.text}', is_final: {is_final}")
-
+            
             # 添加到结果缓冲区
             session.add_result(result)
 

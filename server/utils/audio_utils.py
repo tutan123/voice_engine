@@ -109,13 +109,24 @@ class AudioProcessor:
             return audio
 
         try:
-            resampler = torchaudio.transforms.Resample(orig_sr, target_sr)
-            audio_tensor = torch.from_numpy(audio).float()
-            resampled = resampler(audio_tensor)
-            return resampled.numpy()
-        except Exception as e:
-            # 降级使用librosa
+            # 尝试使用 librosa (通常项目中已有)
             return librosa.resample(audio, orig_sr=orig_sr, target_sr=target_sr)
+        except Exception as e:
+            # 最后的降级方案
+            from scipy import signal
+            num_samples = int(len(audio) * target_sr / orig_sr)
+            return signal.resample(audio, num_samples)
+
+    @staticmethod
+    def pcm_to_float32(pcm_data: bytes, sample_rate: int = 16000) -> np.ndarray:
+        """
+        将原始 PCM (int16) 字节转换为 float32 numpy 数组
+        """
+        if len(pcm_data) % 2 != 0:
+            pcm_data = pcm_data[:len(pcm_data) - 1]
+        
+        audio_int16 = np.frombuffer(pcm_data, dtype=np.int16)
+        return audio_int16.astype(np.float32) / 32768.0
 
     @staticmethod
     def normalize_audio(audio: np.ndarray) -> np.ndarray:

@@ -18,6 +18,7 @@ class StreamConfig(ASRConfig):
     merge_vad: bool = Field(default=True, description="是否合并VAD片段")
     merge_length_s: int = Field(default=15, description="VAD合并长度(秒)")
     max_single_segment_time: int = Field(default=30000, description="最大单段时长(ms)")
+    sample_rate: int = Field(default=16000, description="输入音频采样率")
 
 
 class RealtimeConfig(StreamConfig):

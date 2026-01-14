@@ -142,6 +142,7 @@ def main():
         print("Voice Engine 已启动!")
         print(f"API文档: http://localhost:{settings.port}/docs")
         print(f"前端界面: http://localhost:{settings.frontend_port}")
+        print(f"WebSocket ASR: ws://localhost:{settings.port}/api/v1/realtime")
         print(f"健康检查: http://localhost:{settings.port}/health")
         print("=" * 50)
         print("按 Ctrl+C 停止服务")

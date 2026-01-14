@@ -119,12 +119,37 @@ class ASREngine:
 
             self.is_loaded = True
             logger.info("SenseVoice模型加载成功")
+            
+            # 模型预热 (Warmup)
+            await self.warmup()
+            
             return True
 
         except Exception as e:
             logger.error(f"模型加载失败: {str(e)}")
             self.is_loaded = False
             return False
+
+    async def warmup(self):
+        """模型预热：通过运行一次空/短音频推理来初始化内部状态和加速库"""
+        try:
+            logger.info("正在执行模型预热...")
+            # 创建 1秒 的静音数据 (16000 采样率)
+            dummy_audio = np.zeros(16000, dtype=np.float32)
+            config = ASRConfig(language="zh")
+            
+            start_time = time.time()
+            if self.use_onnx:
+                # 预热 ONNX
+                self.model(dummy_audio, language="zh", textnorm="withitn")
+            else:
+                # 预热 PT
+                self.model.generate(input=dummy_audio, language="zh")
+            
+            elapsed = time.time() - start_time
+            logger.info(f"模型预热完成，耗时: {elapsed:.2f}秒")
+        except Exception as e:
+            logger.warning(f"模型预热失败 (不影响后续使用): {str(e)}")
 
     async def recognize_file(self, audio_data: bytes, config: ASRConfig) -> ASRResult:
         """
@@ -171,7 +196,7 @@ class ASREngine:
             raise
 
     async def recognize_stream_chunk(self, audio_chunk: bytes, session_cache: dict,
-                                   config: ASRConfig) -> Tuple[ASRResult, bool]:
+                                   config: ASRConfig, sample_rate: int = 16000) -> Tuple[ASRResult, bool]:
         """
         流式识别音频块
 
@@ -179,6 +204,7 @@ class ASREngine:
             audio_chunk: 音频块数据（int16 PCM格式）
             session_cache: 会话缓存
             config: 识别配置
+            sample_rate: 客户端发送音频的采样率
 
         Returns:
             Tuple[ASRResult, bool]: (识别结果, 是否为最终结果)
@@ -187,32 +213,28 @@ class ASREngine:
             await self.load_model()
 
         try:
-            logger.info(f"[后端] recognize_stream_chunk - 音频块大小: {len(audio_chunk)} bytes")
+            # 1. 转换为 float32
+            audio = AudioProcessor.pcm_to_float32(audio_chunk)
             
-            # 直接将int16字节转换为numpy数组（funasr-onnx会自动处理）
-            audio_int16 = np.frombuffer(audio_chunk, dtype=np.int16)
-            audio = audio_int16.astype(np.float32) / 32768.0
-            logger.info(f"[后端] 转换后音频 - shape: {audio.shape}, max: {np.max(np.abs(audio)):.4f}, rms: {np.sqrt(np.mean(audio**2)):.4f}")
+            # 2. 自动重采样 (如果采样率不匹配)
+            if sample_rate != 16000:
+                audio = AudioProcessor.resample_audio(audio, sample_rate, 16000)
 
-            # 累积音频数据
+            # 3. 累积音频数据
             if "audio_buffer" not in session_cache:
                 session_cache["audio_buffer"] = []
                 session_cache["total_samples"] = 0
-                logger.info("[后端] 初始化音频缓冲区")
 
             session_cache["audio_buffer"].append(audio)
             session_cache["total_samples"] += len(audio)
-            logger.info(f"[后端] 累积音频 - 缓冲区块数: {len(session_cache['audio_buffer'])}, 总样本数: {session_cache['total_samples']}")
 
-            # 合并音频缓冲区
+            # 4. 合并音频缓冲区进行识别
             combined_audio = np.concatenate(session_cache["audio_buffer"])
-            logger.info(f"[后端] 合并后音频 - shape: {combined_audio.shape}, 时长: {len(combined_audio)/settings.sample_rate:.2f}秒")
-
-            # 直接传入numpy数组给funasr-onnx
+            
+            # 5. 执行识别
             result = await self._perform_recognition(combined_audio, config)
-            logger.info(f"[后端] 识别结果 - text: '{result.text}', confidence: {result.confidence:.2f}")
 
-            return result, False  # 流式模式下通常不是最终结果
+            return result, False
 
         except Exception as e:
             logger.error(f"流式识别失败: {str(e)}")
