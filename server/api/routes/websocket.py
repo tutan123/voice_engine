@@ -75,8 +75,9 @@ async def realtime_asr_websocket(
                                 "status": "ended",
                                 "final_result": final_result.model_dump(mode='json') if final_result else None
                             })
+                        logger.info(f"WebSocket会话已重置 (保持连接): {session_id}")
                         session_id = None
-                        break
+                        # 原理修复：这里绝对不能 break，必须保持循环以监听下一次录音
 
                     elif message_type == "audio":
                         # 处理封装在 JSON 里的 base64 音频 (兼容模式)

@@ -277,30 +277,26 @@ class ASREngine:
     async def _perform_recognition(self, audio: np.ndarray, config: ASRConfig) -> ASRResult:
         """
         执行语音识别（从numpy数组）
-
-        Args:
-            audio: 音频numpy数组（float32, 范围[-1, 1]）
-            config: 识别配置
-
-        Returns:
-            ASRResult: 识别结果
         """
         try:
-            audio_info = f"shape: {audio.shape}, dtype: {audio.dtype}, max: {np.max(np.abs(audio)):.4f}, rms: {np.sqrt(np.mean(audio**2)):.4f}"
-            logger.info(f"[后端] _perform_recognition 开始 - 音频信息: {audio_info}")
+            # 【核心优化】自动增益标准化：如果声音太小，自动放大到模型合适的范围
+            max_val = np.max(np.abs(audio))
+            if max_val > 0 and max_val < 0.3:
+                gain = 0.5 / max_val
+                audio = audio * gain
+                logger.info(f"[后端] 音频增益放大: {gain:.2f}x")
+
+            audio_info = f"shape: {audio.shape}, max: {np.max(np.abs(audio)):.4f}"
+            logger.info(f"[后端] _perform_recognition 开始 - {audio_info}")
             
             if self.use_onnx:
-                # funasr-onnx可以直接接受numpy数组（包装成列表）
+                # 恢复自动识别语言逻辑
                 language = config.language if config.language != "auto" else "auto"
                 textnorm = "withitn" if config.use_itn else "noitn"
                 
-                logger.info(f"[后端] 调用funasr-onnx模型 - language: {language}, textnorm: {textnorm}")
-                # 直接传入numpy数组（funasr-onnx内部会处理）
+                # 执行推理
                 results = self.model(audio, language=language, textnorm=textnorm)
-                logger.info(f"[后端] funasr-onnx返回结果: {results}, 类型: {type(results)}")
-                
                 raw_text = results[0] if results and len(results) > 0 else ""
-                logger.info(f"[后端] 提取的原始文本: '{raw_text}'")
             else:
                 # 使用PyTorch模型推理
                 model_kwargs = {

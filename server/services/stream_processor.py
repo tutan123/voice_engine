@@ -147,7 +147,8 @@ class StreamProcessor:
 
     async def end_session(self, session_id: str) -> Optional[ASRResult]:
         """结束会话"""
-        logger.info(f"[流式处理器] end_session - session_id: {session_id}, 当前会话列表: {list(self.sessions.keys())}")
+        # 给一点点缓冲时间，确保并发的最后一个 chunk 处理完
+        await asyncio.sleep(0.3)
         
         async with self.lock:
             session = self.sessions.get(session_id)

@@ -7,9 +7,9 @@ class TextProcessor:
 
     # 情感标签映射
     EMOTION_MAP = {
-        "<|HAPPY|>": "😊",
-        "<|SAD|>": "😔",
-        "<|ANGRY|>": "😡",
+        "<|HAPPY|>": "",
+        "<|SAD|>": "", 
+        "<|ANGRY|>": "",
         "<|NEUTRAL|>": "",
         "<|FEARFUL|>": "😰",
         "<|DISGUSTED|>": "🤢",
@@ -95,17 +95,16 @@ class TextProcessor:
     @staticmethod
     def clean_text(text: str) -> str:
         """
-        清理文本，移除所有特殊标签
-
-        Args:
-            text: 原始文本
-
-        Returns:
-            str: 清理后的文本
+        清理文本，移除所有特殊标签和表情符号
         """
-        # 移除所有尖括号标签
+        # 1. 移除所有尖括号标签 <|...|>
         cleaned = re.sub(r'<\|[^>]+\|>', '', text)
-        # 清理多余空格
+        
+        # 2. 移除常见的 Emoji 表情符号 (Unicode 范围)
+        # 涵盖了大多数 SenseVoice 会自动生成的 emoji
+        cleaned = re.sub(r'[\U00010000-\U0010ffff]', '', cleaned)
+        
+        # 3. 清理多余空格
         cleaned = re.sub(r'\s+', ' ', cleaned).strip()
         return cleaned
 
@@ -131,36 +130,14 @@ class TextProcessor:
     def add_emojis_to_text(text: str, emotion: Optional[str] = None,
                           events: List[str] = None) -> str:
         """
-        为文本添加表情符号
-
-        Args:
-            text: 纯文本
-            emotion: 情感标签
-            events: 事件标签列表
-
-        Returns:
-            str: 带表情符号的文本
+        不再添加任何 Emoji，直接返回纯文本
         """
-        result = text
+        return text.strip()
 
-        # 添加事件表情符号（通常在前面）
-        if events:
-            for event in events:
-                event_tag = f"<|{event}|>"
-                if event_tag in TextProcessor.EVENT_MAP:
-                    emoji = TextProcessor.EVENT_MAP[event_tag]
-                    if emoji and emoji not in result:
-                        result = emoji + " " + result
-
-        # 添加情感表情符号（通常在后面）
-        if emotion:
-            emo_tag = f"<|{emotion}|>"
-            if emo_tag in TextProcessor.EMOTION_MAP:
-                emoji = TextProcessor.EMOTION_MAP[emo_tag]
-                if emoji and not result.endswith(emoji):
-                    result = result + " " + emoji
-
-        return result.strip()
+    @staticmethod
+    def _add_emojis_impl(text: str, emotion: Optional[str] = None,
+                          events: List[str] = None) -> str:
+        return text.strip()
 
     @staticmethod
     def calculate_confidence(text: str) -> float:
