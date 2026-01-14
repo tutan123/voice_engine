@@ -279,14 +279,36 @@ class ASREngine:
         执行语音识别（从numpy数组）
         """
         try:
-            # 【核心优化】自动增益标准化：如果声音太小，自动放大到模型合适的范围
+            # 【改进】更稳定的音频预处理
+            # 1. 计算RMS（均方根）音量，比max更稳定
+            rms = np.sqrt(np.mean(audio**2))
             max_val = np.max(np.abs(audio))
-            if max_val > 0 and max_val < 0.3:
-                gain = 0.5 / max_val
-                audio = audio * gain
-                logger.info(f"[后端] 音频增益放大: {gain:.2f}x")
-
-            audio_info = f"shape: {audio.shape}, max: {np.max(np.abs(audio)):.4f}"
+            
+            # 2. 如果音频太安静（RMS < 0.01），可能没有有效语音，跳过识别
+            if rms < 0.01:
+                logger.warning(f"[后端] 音频太安静，RMS: {rms:.4f}，可能没有有效语音")
+                return ASRResult(
+                    text="",
+                    language=config.language,
+                    confidence=0.0,
+                    emotion=None,
+                    events=[],
+                    timestamps=[]
+                )
+            
+            # 3. 使用RMS进行音量标准化，目标RMS为0.1-0.3之间
+            target_rms = 0.2  # 目标RMS值
+            if rms > 0:
+                # 限制增益范围，避免过度放大（1x到10x之间）
+                gain = min(max(target_rms / rms, 1.0), 10.0)
+                if gain > 1.1 or gain < 0.9:  # 只在需要时调整
+                    audio = audio * gain
+                    logger.info(f"[后端] 音频音量标准化: RMS {rms:.4f} -> {target_rms:.2f} (增益: {gain:.2f}x)")
+            
+            # 4. 限制峰值，防止削波
+            audio = np.clip(audio, -0.95, 0.95)
+            
+            audio_info = f"shape: {audio.shape}, RMS: {np.sqrt(np.mean(audio**2)):.4f}, max: {np.max(np.abs(audio)):.4f}"
             logger.info(f"[后端] _perform_recognition 开始 - {audio_info}")
             
             if self.use_onnx:
