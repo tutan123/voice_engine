@@ -1,0 +1,30 @@
+# 后端服务
+fastapi>=0.115.2,<1.0
+uvicorn[standard]>=0.24.0
+pydantic>=2.7.0
+pydantic-settings>=2.0.0
+python-multipart>=0.0.18
+
+# ONNX推理 (funasr-onnx内部使用onnxruntime)
+funasr-onnx>=0.4.0
+# 如果需要直接使用onnxruntime，可以选择CPU或GPU版本
+# CPU版本
+onnxruntime>=1.16.0
+# GPU版本 (如果有NVIDIA GPU，取消注释下面一行并注释上面的CPU版本)
+# onnxruntime-gpu>=1.16.0
+
+# 音频处理
+numpy>=1.21.0
+librosa>=0.10.0
+scipy>=1.7.0
+soundfile>=0.10.0
+
+# 前端
+gradio>=6.0.0
+
+# 工具库
+aiofiles==23.2.1
+python-dotenv==1.0.0
+loguru==0.7.2
+websockets==11.0.3
+requests>=2.28.0
