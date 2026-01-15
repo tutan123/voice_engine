@@ -98,7 +98,8 @@ class VoiceEngineFrontend:
             raise gr.Error(f"文件识别失败: {str(e)}")
 
     async def start_recording(self, language: str, use_itn: bool, vad_enabled: bool,
-                            emotion_detection: bool, event_detection: bool) -> str:
+                            emotion_detection: bool, event_detection: bool, 
+                            vad_threshold: float = 0.5, vad_silence: int = 500) -> str:
         """开始录音识别"""
         try:
             # 创建流式会话
@@ -110,7 +111,9 @@ class VoiceEngineFrontend:
                 "event_detection": event_detection,
                 "chunk_size": 600,
                 "merge_vad": True,
-                "merge_length_s": 15
+                "merge_length_s": 15,
+                "vad_threshold": vad_threshold,
+                "vad_min_silence_duration_ms": vad_silence
             }
 
             result = self.call_api("/stream/start", data={"session_id": "gradio_session", "config": config})
@@ -320,13 +323,15 @@ class VoiceEngineFrontend:
         return "", None
 
     async def realtime_recognize(self, audio_input: Optional[Union[np.ndarray, Tuple[int, np.ndarray]]], language: str,
-                                use_itn: bool, vad_enabled: bool) -> str:
+                                use_itn: bool, vad_enabled: bool, vad_threshold: float, vad_silence: int) -> str:
         """实时语音识别"""
         logger.info(f"[前端] realtime_recognize 被调用 - 当前会话: {self.current_session}")
         
         if audio_input is None:
             logger.debug("[前端] 实时识别 - 音频输入为空")
             return "请开始录音..."
+        
+        # ... (rest of the code needs to be careful with args)
 
         try:
             # 处理 Gradio 6.0 的音频输入格式
@@ -402,12 +407,14 @@ class VoiceEngineFrontend:
                     asr_result = result["data"]
                     text = asr_result["text"]
                     confidence = asr_result.get("confidence", 0.0)
-                    return f"🎤 {text} (置信度: {confidence:.2f})"
+                    is_vad_end = result.get("is_vad_end", False)
+                    status_icon = "✅" if is_vad_end else "🎤"
+                    return f"{status_icon} {text} (置信度: {confidence:.2f})"
                 else:
                     return "🎤 处理中..."
             else:
                 # 开始新会话
-                return await self.start_recording(language, use_itn, vad_enabled, True, True)
+                return await self.start_recording(language, use_itn, vad_enabled, True, True, vad_threshold, vad_silence)
 
         except Exception as e:
             logger.error(f"实时识别失败: {str(e)}")
@@ -618,6 +625,9 @@ class VoiceEngineFrontend:
                                 )
                                 use_itn_stream = gr.Checkbox(value=True, label="逆文本正则化")
                                 vad_enabled_stream = gr.Checkbox(value=True, label="启用VAD")
+                                with gr.Row():
+                                    vad_threshold = gr.Slider(minimum=0.0, maximum=1.0, value=0.5, step=0.05, label="VAD阈值")
+                                    vad_silence = gr.Slider(minimum=100, maximum=2000, value=500, step=100, label="静音检测(ms)")
 
                             # 实时音频输入
                             audio_input = gr.Audio(
@@ -640,7 +650,7 @@ class VoiceEngineFrontend:
                     # 连接事件
                     audio_input.stream(
                         self.realtime_recognize,
-                        inputs=[audio_input, language_stream, use_itn_stream, vad_enabled_stream],
+                        inputs=[audio_input, language_stream, use_itn_stream, vad_enabled_stream, vad_threshold, vad_silence],
                         outputs=stream_output
                     )
 

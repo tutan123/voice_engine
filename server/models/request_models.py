@@ -10,6 +10,7 @@ class ASRConfig(BaseModel):
     emotion_detection: bool = Field(default=True, description="情感识别")
     event_detection: bool = Field(default=True, description="事件检测")
     batch_size_s: int = Field(default=60, description="动态批处理大小(秒)")
+    hotwords: str = Field(default="", description="热词，多个热词用空格分隔")
 
 
 class StreamConfig(ASRConfig):
@@ -19,6 +20,10 @@ class StreamConfig(ASRConfig):
     merge_length_s: int = Field(default=15, description="VAD合并长度(秒)")
     max_single_segment_time: int = Field(default=30000, description="最大单段时长(ms)")
     sample_rate: int = Field(default=16000, description="输入音频采样率")
+    channels: int = Field(default=1, description="输入音频通道数")
+    sample_width: int = Field(default=2, description="输入音频采样宽度 (1: 8bit, 2: 16bit, 4: 32bit)")
+    vad_threshold: float = Field(default=0.5, description="VAD阈值")
+    vad_min_silence_duration_ms: int = Field(default=500, description="VAD最小静音时长(ms)")
 
 
 class RealtimeConfig(StreamConfig):

@@ -55,8 +55,14 @@ async def realtime_asr_websocket(
                     message_type = data.get("type")
 
                     if message_type == "start":
+                        # ... (之前的清理代码)
                         config_data = data.get("config", {})
+                        
+                        # 重点：如果客户端没传 channels，我们根据 Godot 的常用情况默认给 2
                         sample_rate = config_data.get("sample_rate", 16000)
+                        if "channels" not in config_data:
+                            config_data["channels"] = 2 # 强制适配 Godot 的立体声
+                        
                         config = RealtimeConfig(**config_data)
                         
                         session_id = await stream_processor.create_session(config)
@@ -64,9 +70,35 @@ async def realtime_asr_websocket(
                             "status": "started",
                             "session_id": session_id,
                             "sample_rate": sample_rate,
-                            "message": f"实时会话已开始，采样率: {sample_rate}Hz"
+                            "channels": config.channels,
+                            "sample_width": config.sample_width,
+                            "message": f"实时会话已开始，采样率: {sample_rate}Hz, 通道: {config.channels}"
                         })
-                        logger.info(f"WebSocket会话开始: {session_id}, 采样率: {sample_rate}")
+                        logger.info(f"✅ WebSocket会话正式开始: {session_id}, 配置: SR={sample_rate}, CH={config.channels}, Width={config.sample_width}")
+
+                    elif message_type == "audio_config":
+                        # 处理来自客户端（如 Godot）的音频配置更新
+                        new_sr = data.get("sample_rate")
+                        new_ch = data.get("channels")
+                        new_sw = data.get("sample_width")
+                        
+                        if new_sr: sample_rate = new_sr
+                        
+                        if session_id:
+                            session = stream_processor.sessions.get(session_id)
+                            if session:
+                                if new_sr: session.config.sample_rate = new_sr
+                                if new_ch: session.config.channels = new_ch
+                                if new_sw: session.config.sample_width = new_sw
+                                logger.info(f"🔄 会话 {session_id} 配置实时更新: SR={new_sr}, CH={new_ch}, Width={new_sw}")
+                        else:
+                            logger.info(f"📝 收到预配置信息 (会话尚未开始): SR={new_sr}, CH={new_ch}, Width={new_sw}")
+
+                        await websocket.send_json({
+                            "status": "config_updated",
+                            "sample_rate": sample_rate,
+                            "channels": new_ch if new_ch else 1
+                        })
 
                     elif message_type == "end":
                         if session_id:
@@ -77,7 +109,8 @@ async def realtime_asr_websocket(
                             })
                         logger.info(f"WebSocket会话已重置 (保持连接): {session_id}")
                         session_id = None
-                        # 原理修复：这里绝对不能 break，必须保持循环以监听下一次录音
+                        # 保持循环以监听下一次录音
+                        continue
 
                     elif message_type == "audio":
                         # 处理封装在 JSON 里的 base64 音频 (兼容模式)
@@ -110,13 +143,22 @@ async def realtime_asr_websocket(
 
                 try:
                     audio_data = message["bytes"]
-                    # 直接使用当前设置的 sample_rate (默认16000，除非之前被 start 消息修改过)
+                    # 记录接收到的原始二进制大小
+                    # logger.debug(f"收到二进制数据块: {len(audio_data)} bytes")
+                    
+                    # 直接使用当前设置的 sample_rate
                     result = await stream_processor.process_audio_chunk(session_id, audio_data, sample_rate=sample_rate)
                     
-                    if result and result.text:
+                    if result:
+                        # 检查是否有 VAD 事件信息
+                        is_vad_end = False
+                        if result.metadata and result.metadata.get("is_vad_end"):
+                            is_vad_end = True
+                            
                         await websocket.send_json({
                             "status": "result",
                             "text": result.text,
+                            "is_vad_end": is_vad_end,
                             "data": result.model_dump(mode='json')
                         })
                 except Exception as e:

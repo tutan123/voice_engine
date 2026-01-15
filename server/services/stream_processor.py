@@ -3,6 +3,13 @@ import time
 import threading
 from typing import Dict, Any, Optional, List
 import uuid
+import numpy as np
+
+try:
+    from pysilero import VADIterator
+    VAD_AVAILABLE = True
+except ImportError:
+    VAD_AVAILABLE = False
 
 from ..config import settings
 from ..models.request_models import StreamConfig
@@ -25,6 +32,17 @@ class StreamSession:
         self.cache = {}
         self.is_active = True
         self.results_buffer = []
+        
+        # VAD 相关
+        self.vad_iterator = None
+        if VAD_AVAILABLE and getattr(config, "vad_enabled", True):
+            # 参考 streaming-sensevoice 的配置
+            self.vad_iterator = VADIterator(
+                threshold=getattr(config, "vad_threshold", 0.5),
+                min_silence_duration_ms=getattr(config, "vad_min_silence_duration_ms", 500),
+                speech_pad_ms=300
+            )
+            logger.info(f"会话 {session_id} 已启用 VAD")
 
     def update_activity(self):
         """更新活动时间"""
@@ -104,10 +122,9 @@ class StreamProcessor:
             logger.info(f"创建流式会话: {session_id}")
             return session_id
 
-    async def process_audio_chunk(self, session_id: str, audio_data: bytes, sample_rate: int = 16000) -> Optional[ASRResult]:
+    async def process_audio_chunk(self, session_id: str, audio_data: bytes, sample_rate: Optional[int] = None) -> Optional[ASRResult]:
         """处理音频块"""
-        logger.info(f"[流式处理器] process_audio_chunk - session_id: {session_id}, 音频大小: {len(audio_data)} bytes, 采样率: {sample_rate}")
-        
+        # 如果未提供 sample_rate，使用 session 中的配置
         async with self.lock:
             session = self.sessions.get(session_id)
             if not session:
@@ -117,20 +134,97 @@ class StreamProcessor:
             if not session.is_active:
                 logger.error(f"[流式处理器] 会话已关闭: {session_id}")
                 raise ValueError(f"会话已关闭: {session_id}")
+            
+            # 使用 session 配置中的采样率、通道数和采样宽度
+            sr = sample_rate or session.config.sample_rate
+            channels = session.config.channels
+            sample_width = getattr(session.config, "sample_width", 2)
 
+        # 提升为 INFO 级别，确保用户能看到
+        logger.info(f"[流式处理器] 收到数据块: session={session_id[:8]}, size={len(audio_data)} bytes, SR={sr}, CH={channels}, Width={sample_width}")
+        
         # 更新活动时间
         session.update_activity()
 
         try:
-            # 识别音频块
-            result, is_final = await self.asr_engine.recognize_stream_chunk(
-                audio_data, session.cache, session.config, sample_rate=sample_rate
+            # 1. 预处理：PCM 转换为 float32 并处理立体声/重采样
+            from ..utils.audio_utils import AudioProcessor
+            
+            # 记录原始数据统计
+            raw_len = len(audio_data)
+            
+            # 转换为 float32 并进行初步处理 (立体声转单声道)
+            audio_fp32 = AudioProcessor.pcm_to_float32(
+                audio_data, 
+                sample_rate=sr, 
+                channels=channels, 
+                sample_width=sample_width
             )
             
-            # 添加到结果缓冲区
-            session.add_result(result)
+            # 打印音频统计信息（仅在有显著能量或间隔打印，避免日志爆炸）
+            rms_before = np.sqrt(np.mean(audio_fp32**2)) if len(audio_fp32) > 0 else 0
+            peak_before = np.max(np.abs(audio_fp32)) if len(audio_fp32) > 0 else 0
+            
+            # RMS 归一化 (根据用户需求：用 RMS 归一化代替阈值增益)
+            audio_fp32 = AudioProcessor.normalize_audio(audio_fp32)
+            
+            rms_after = np.sqrt(np.mean(audio_fp32**2)) if len(audio_fp32) > 0 else 0
+            
+            # 始终打印详细统计，帮助用户排查识别率问题
+            logger.info(f"音频采集 [{session_id[:8]}]: 原始字节={raw_len}, 有效采样={len(audio_fp32)}, RMS={rms_before:.4f}->{rms_after:.4f}, Peak={peak_before:.4f}")
+            
+            # 2. VAD 处理 (如果启用)
+            if session.vad_iterator:
+                # 确保是 16k，因为 VAD 必须在 16k 下工作
+                if sr != 16000:
+                    audio_fp32 = AudioProcessor.resample_audio(audio_fp32, sr, 16000)
+                
+                last_result = None
+                
+                # 遍历 VAD 迭代器产生的片段
+                for speech_dict, speech_samples in session.vad_iterator(audio_fp32):
+                    if "start" in speech_dict:
+                        logger.info(f"[流式处理器] Session {session_id}: 检测到语音开始，彻底重置状态")
+                        session.cache.clear()
+                        if hasattr(session.vad_iterator, "reset_states"):
+                            session.vad_iterator.reset_states()
+                        elif hasattr(session.vad_iterator, "model"):
+                            try:
+                                session.vad_iterator.model.reset_states()
+                            except:
+                                pass
+                    
+                    is_last = "end" in speech_dict
+                    if is_last:
+                        logger.info(f"[流式处理器] Session {session_id}: 检测到语音结束")
 
-            return result
+                    # 直接传递 float32 numpy 数组给 recognize_stream_chunk，避免冗余转换
+                    result, _ = await self.asr_engine.recognize_stream_chunk(
+                        speech_samples, session.cache, session.config, sample_rate=16000, is_final=is_last
+                    )
+                    
+                    if result:
+                        if not hasattr(result, "metadata") or result.metadata is None:
+                            result.metadata = {}
+                        result.metadata["is_vad_end"] = is_last
+                        session.add_result(result)
+                        last_result = result
+                
+                return last_result
+            else:
+                # 3. 原有的普通流式处理 (无 VAD)
+                # 先重采样到 16k (SenseVoice 内部通常期望 16k)
+                if sr != 16000:
+                    audio_fp32 = AudioProcessor.resample_audio(audio_fp32, sr, 16000)
+                
+                # 直接传递 float32 numpy 数组
+                result, is_final = await self.asr_engine.recognize_stream_chunk(
+                    audio_fp32, session.cache, session.config, sample_rate=16000
+                )
+                
+                # 添加到结果缓冲区
+                session.add_result(result)
+                return result
 
         except Exception as e:
             logger.error(f"[流式处理器] 处理音频块失败 (session: {session_id}): {str(e)}", exc_info=True)
@@ -147,19 +241,31 @@ class StreamProcessor:
 
     async def end_session(self, session_id: str) -> Optional[ASRResult]:
         """结束会话"""
-        # 给一点点缓冲时间，确保并发的最后一个 chunk 处理完
-        await asyncio.sleep(0.3)
-        
         async with self.lock:
             session = self.sessions.get(session_id)
             if not session:
                 logger.warning(f"[流式处理器] 尝试结束不存在的会话: {session_id}")
-                return None  # 返回 None 而不是抛出异常
+                return None
+
+            # 强制执行最后一次识别，确保不漏掉缓冲区里的最后一点尾巴
+            try:
+                # 发送一个空的 chunk 但标记 is_final=True
+                # 这会触发 ASREngine 执行最后一次推理并清空缓冲区
+                final_asr_result, _ = await self.asr_engine.recognize_stream_chunk(
+                    b"", session.cache, session.config, sample_rate=16000, is_final=True
+                )
+                if final_asr_result:
+                    session.add_result(final_asr_result)
+            except Exception as e:
+                logger.error(f"[流式处理器] 最后一次识别失败: {str(e)}")
 
             session.is_active = False
             final_result = session.get_latest_result()
 
-            # 清理会话
+            # 彻底清理
+            if session.vad_iterator and hasattr(session.vad_iterator, "reset_states"):
+                session.vad_iterator.reset_states()
+            
             del self.sessions[session_id]
 
             logger.info(f"结束流式会话: {session_id}")

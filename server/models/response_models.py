@@ -19,6 +19,7 @@ class ASRResult(BaseModel):
     events: List[str] = Field(default_factory=list, description="事件标签列表")
     timestamps: List[Timestamp] = Field(default_factory=list, description="时间戳信息")
     processing_time: float = Field(default=0.0, description="处理时间(秒)")
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="额外元数据")
 
 
 class APIResponse(BaseModel):

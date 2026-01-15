@@ -55,7 +55,11 @@ def get_model_paths() -> dict:
     base_dir = Path(__file__).parent.parent
 
     # ONNX模型路径（优先级最高）
+    # 1. 完整版 ONNX (与闪电说一致)
+    high_acc_onnx_sensevoice = base_dir / "models" / "sensevoice-small"
+    # 2. 量化版 ONNX
     onnx_sensevoice = base_dir / "models" / "SenseVoiceSmall-onnx"
+    
     onnx_vad = base_dir / "models" / "speech_fsmn_vad_zh-cn-16k-common-onnx"
 
     return {
@@ -63,6 +67,7 @@ def get_model_paths() -> dict:
         "vad_model": Path(settings.vad_model_path),
         "local_sensevoice": base_dir / "models" / "sensevoice_small",
         "local_vad": base_dir / "models" / "vad_model",
+        "high_acc_onnx_sensevoice": high_acc_onnx_sensevoice,
         "onnx_sensevoice": onnx_sensevoice,
         "onnx_vad": onnx_vad
     }
@@ -74,6 +79,7 @@ def validate_config() -> bool:
 
     # 检查模型路径（按优先级检查：ONNX -> PT模型）
     sensevoice_exists = (
+        (model_paths["high_acc_onnx_sensevoice"] / "model.onnx").exists() or
         (model_paths["onnx_sensevoice"] / "model_quant.onnx").exists() or
         (model_paths["sensevoice_model"] / "model.pt").exists() or
         (model_paths["sensevoice_model"] / "model_quant.onnx").exists() or
