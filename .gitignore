@@ -5,15 +5,21 @@
 *.ckpt
 *.safetensors
 
+# ONNX 模型文件 - 虽然比 PyTorch 小，但仍然很大（230MB-894MB），不应该上传到 Git
+*.onnx
+*.onnx.bak
+
 # 其他大型模型格式
 *.bin
 *.h5
 *.pb
 *.tflite
 *.pb.gz
+*.model
 
-# 但保留 ONNX 等较小的模型文件
-# !*.onnx
+# 模型缓存目录（ModelScope 下载的缓存）
+models/cache/
+models/*/cache/
 
 # Python 相关
 __pycache__/
@@ -68,3 +74,9 @@ desktop.ini
 # *.wav
 # *.mp3
 # *.mp4
+
+# 模型相关的大文件
+*.mdl
+*.msc
+*.mvn
+*.bpe.model
