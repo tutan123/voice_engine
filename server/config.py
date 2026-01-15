@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     model_path: str = os.getenv("MODEL_PATH", "./models/sensevoice_small")
     vad_model_path: str = os.getenv("VAD_MODEL_PATH", "./models/vad_model")
     device: str = os.getenv("DEVICE", "cpu")
+    model_type: str = os.getenv("MODEL_TYPE", "auto")  # auto, high_acc, quantized
 
     # 音频配置
     sample_rate: int = int(os.getenv("SAMPLE_RATE", "16000"))

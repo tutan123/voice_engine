@@ -54,26 +54,58 @@ class ASREngine:
             use_onnx = False
             is_quantized = True
 
-            # 优先级：完整版ONNX (高精度) -> 量化版ONNX -> PT模型
-            # 1. 检查完整版 ONNX (闪电说同款)
-            if (model_paths["high_acc_onnx_sensevoice"] / "model.onnx").exists():
-                sensevoice_path = str(model_paths["high_acc_onnx_sensevoice"])
-                use_onnx = True
-                is_quantized = False
-                logger.info("✅ 使用完整版 ONNX SenseVoice 模型（高精度，对齐闪电说）")
-            # 2. 检查量化版 ONNX
-            elif (model_paths["onnx_sensevoice"] / "model_quant.onnx").exists():
-                sensevoice_path = str(model_paths["onnx_sensevoice"])
-                use_onnx = True
-                is_quantized = True
-                logger.info("使用量化版 ONNX SenseVoice 模型（速度优先）")
-            # 3. 检查本地PT模型
-            elif (model_paths["local_sensevoice"] / "model.pt").exists():
-                sensevoice_path = str(model_paths["local_sensevoice"])
-                logger.info("使用本地PT SenseVoice模型")
-            else:
-                sensevoice_path = "iic/SenseVoiceSmall"
-                logger.info("使用在线SenseVoice模型")
+            # 获取模型类型配置
+            model_type = settings.model_type.lower() if hasattr(settings, 'model_type') else "auto"
+            logger.info(f"模型类型配置: {model_type}")
+
+            # 根据 model_type 选择模型
+            if model_type == "high_acc":
+                # 强制使用完整版 ONNX
+                if (model_paths["high_acc_onnx_sensevoice"] / "model.onnx").exists():
+                    sensevoice_path = str(model_paths["high_acc_onnx_sensevoice"])
+                    use_onnx = True
+                    is_quantized = False
+                    logger.info("✅ 使用完整版 ONNX SenseVoice 模型（高精度，对齐闪电说）")
+                else:
+                    logger.warning("⚠️ 完整版 ONNX 模型不存在，回退到自动选择")
+                    model_type = "auto"  # 回退到自动选择
+                    sensevoice_path = None  # 重置，让自动选择逻辑处理
+                    use_onnx = False
+            
+            elif model_type == "quantized":
+                # 强制使用量化版 ONNX
+                if (model_paths["onnx_sensevoice"] / "model_quant.onnx").exists():
+                    sensevoice_path = str(model_paths["onnx_sensevoice"])
+                    use_onnx = True
+                    is_quantized = True
+                    logger.info("✅ 使用量化版 ONNX SenseVoice 模型（速度优先）")
+                else:
+                    logger.warning("⚠️ 量化版 ONNX 模型不存在，回退到自动选择")
+                    model_type = "auto"  # 回退到自动选择
+                    sensevoice_path = None  # 重置，让自动选择逻辑处理
+                    use_onnx = False
+            
+            # auto 模式或回退后的自动选择：优先级：完整版ONNX (高精度) -> 量化版ONNX -> PT模型
+            if model_type == "auto" and sensevoice_path is None:
+                # 1. 检查完整版 ONNX (闪电说同款)
+                if (model_paths["high_acc_onnx_sensevoice"] / "model.onnx").exists():
+                    sensevoice_path = str(model_paths["high_acc_onnx_sensevoice"])
+                    use_onnx = True
+                    is_quantized = False
+                    logger.info("✅ 使用完整版 ONNX SenseVoice 模型（高精度，对齐闪电说）")
+                # 2. 检查量化版 ONNX
+                elif (model_paths["onnx_sensevoice"] / "model_quant.onnx").exists():
+                    sensevoice_path = str(model_paths["onnx_sensevoice"])
+                    use_onnx = True
+                    is_quantized = True
+                    logger.info("✅ 使用量化版 ONNX SenseVoice 模型（速度优先）")
+                # 3. 检查本地PT模型
+                elif (model_paths["local_sensevoice"] / "model.pt").exists():
+                    sensevoice_path = str(model_paths["local_sensevoice"])
+                    logger.info("使用本地PT SenseVoice模型")
+                else:
+                    sensevoice_path = "iic/SenseVoiceSmall"
+                    logger.info("使用在线SenseVoice模型")
 
             # 检查VAD模型
             if (model_paths["onnx_vad"] / "model_quant.onnx").exists():

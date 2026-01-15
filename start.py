@@ -10,6 +10,7 @@ import sys
 import time
 import subprocess
 import signal
+import argparse
 from pathlib import Path
 
 # 添加项目根目录到Python路径
@@ -109,7 +110,39 @@ def start_frontend():
 
 def main():
     """主函数"""
+    # 解析命令行参数
+    parser = argparse.ArgumentParser(
+        description="Voice Engine 启动脚本",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+示例:
+  python start.py                    # 使用默认配置（自动选择模型）
+  python start.py --model-type auto  # 自动选择模型（默认）
+  python start.py --model-type high_acc  # 使用完整版 ONNX 模型（高精度）
+  python start.py --model-type quantized  # 使用量化版 ONNX 模型（速度快）
+        """
+    )
+    parser.add_argument(
+        "--model-type",
+        type=str,
+        choices=["auto", "high_acc", "quantized"],
+        default=None,
+        help="模型类型: auto (自动选择), high_acc (完整版ONNX), quantized (量化版ONNX). 默认: auto"
+    )
+    
+    args = parser.parse_args()
+    
+    # 如果提供了命令行参数，设置环境变量（优先级最高）
+    if args.model_type is not None:
+        os.environ["MODEL_TYPE"] = args.model_type
+        logger.info(f"通过命令行参数设置模型类型: {args.model_type}")
+    
     print("Voice Engine 启动器")
+    print("=" * 50)
+    
+    # 显示当前模型类型配置
+    model_type = os.getenv("MODEL_TYPE", "auto")
+    print(f"模型类型: {model_type}")
     print("=" * 50)
 
     # 检查依赖
